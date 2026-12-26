@@ -11,9 +11,20 @@ class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val alarmId = intent.getStringExtra(AlarmScheduler.EXTRA_ALARM_ID) ?: return
         val label = intent.getStringExtra(AlarmScheduler.EXTRA_ALARM_LABEL) ?: "Alarm"
+        val isSnooze = intent.getBooleanExtra(AlarmScheduler.EXTRA_IS_SNOOZE, false)
 
         val repo = AlarmRepository(context)
         val alarm = repo.getById(alarmId)
+
+        // Reschedule the next occurrence if this is a repeating alarm (not a snooze)
+        if (!isSnooze && alarm != null && alarm.enabled) {
+            if (alarm.daysOfWeek.isNotEmpty()) {
+                AlarmScheduler.schedule(context, alarm)
+            } else {
+                repo.upsert(alarm.copy(enabled = false))
+            }
+        }
+
         val activeState = ActiveAlarmState(
             alarmId = alarmId,
             label = alarm?.label ?: label,

@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.core.content.ContextCompat
 import com.alarmedd.app.alarm.AlarmRingingService
 import com.alarmedd.app.alarm.AlarmScheduler
 import com.alarmedd.app.data.model.ActiveAlarmState
@@ -124,6 +125,16 @@ class MainActivity : ComponentActivity() {
                                     )
                                     repo.setActiveAlarm(state)
                                     activeAlarm = state
+
+                                    // Actually start the ringing service so user hears the real sound!
+                                    val serviceIntent = Intent(this@MainActivity, AlarmRingingService::class.java).apply {
+                                        action = AlarmRingingService.ACTION_START
+                                        putExtra(AlarmScheduler.EXTRA_ALARM_ID, alarm.id)
+                                        putExtra(AlarmScheduler.EXTRA_ALARM_LABEL, alarm.label)
+                                        putExtra(AlarmRingingService.EXTRA_VIBRATE, alarm.vibrate)
+                                        putExtra(AlarmRingingService.EXTRA_RINGTONE_URI, alarm.ringtoneUri)
+                                    }
+                                    ContextCompat.startForegroundService(this@MainActivity, serviceIntent)
                                 }
                             )
                         }

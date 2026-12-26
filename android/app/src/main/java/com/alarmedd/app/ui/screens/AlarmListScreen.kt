@@ -1,5 +1,13 @@
 package com.alarmedd.app.ui.screens
 
+import android.content.Context
+import android.content.Intent
+import android.media.AudioManager
+import android.media.RingtoneManager
+import android.net.Uri
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -10,8 +18,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
@@ -22,7 +32,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -39,7 +49,12 @@ fun AlarmListScreen(
     onOpenPairing: () -> Unit,
     onTestRing: (Alarm) -> Unit
 ) {
+    val context = LocalContext.current
     var editingAlarm by remember { mutableStateOf<Alarm?>(null) }
+    val alarmVolume = remember(alarms) {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        am.getStreamVolume(AudioManager.STREAM_ALARM)
+    }
 
     Scaffold(
         containerColor = InkBackground,
@@ -85,7 +100,7 @@ fun AlarmListScreen(
                     modifier = Modifier
                         .clip(RoundedCornerShape(14.dp))
                         .background(SurfaceCard)
-                        .border(1.dp, if (pairing != null) MintOk else Hairline, RoundedCornerShape(14.dp))
+                        .border(1.dp, if (pairing != null) MintOk else AmberGlow, RoundedCornerShape(14.dp))
                         .clickable { onOpenPairing() }
                         .padding(horizontal = 12.dp, vertical = 10.dp)
                 ) {
@@ -103,6 +118,29 @@ fun AlarmListScreen(
                             color = WarmPaper
                         )
                     }
+                }
+            }
+
+            if (alarmVolume == 0) {
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(AmberGlow.copy(alpha = 0.14f))
+                        .border(1.dp, AmberGlow.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
+                        .clickable {
+                            runCatching { context.startActivity(Intent(Settings.ACTION_SOUND_SETTINGS)) }
+                        }
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "⚠ Alarm volume is muted (0%). Tap to turn it up.",
+                        color = AmberGlow,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
 
@@ -217,7 +255,7 @@ private fun AlarmRowCard(
             )
         }
 
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(6.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -225,12 +263,11 @@ private fun AlarmRowCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "ID: ${alarm.shortId()}",
-                fontFamily = FontFamily.Monospace,
+                text = if (alarm.vibrate) "Sound + Vibrate" else "Sound only",
                 fontSize = 12.sp,
-                color = AmberGlow
+                color = MutedStone
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = onTestRing) {
                     Icon(
                         Icons.Default.NotificationsActive,
@@ -239,7 +276,7 @@ private fun AlarmRowCard(
                         tint = AmberGlow
                     )
                     Spacer(Modifier.width(4.dp))
-                    Text("Test Ring", color = AmberGlow, fontSize = 12.sp)
+                    Text("Test Ring", color = AmberGlow, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
                 IconButton(onClick = onDelete, modifier = Modifier.size(36.dp)) {
                     Icon(
@@ -261,17 +298,29 @@ private fun AlarmEditorDialog(
     onDismiss: () -> Unit,
     onSave: (Alarm) -> Unit
 ) {
+    val context = LocalContext.current
     var label by remember { mutableStateOf(initial.label) }
     var days by remember { mutableStateOf(initial.daysOfWeek) }
     var snoozeMinutes by remember { mutableStateOf(initial.snoozeMinutes) }
     var vibrate by remember { mutableStateOf(initial.vibrate) }
     var ringtoneUri by remember { mutableStateOf(initial.ringtoneUri) }
 
-    val ringtonePicker = androidx.activity.compose.rememberLauncherForActivityResult(
-        contract = androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+    val ringtoneTitle = remember(ringtoneUri) {
+        if (ringtoneUri.isNullOrBlank()) {
+            "Default Alarm Sound"
+        } else {
+            runCatching {
+                RingtoneManager.getRingtone(context, Uri.parse(ringtoneUri))?.getTitle(context)
+            }.getOrNull() ?: "Custom Ringtone"
+        }
+    }
+
+    val ringtonePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        val picked = result.data?.getParcelableExtra<android.net.Uri>(
-            android.media.RingtoneManager.EXTRA_RINGTONE_PICKED_URI
+        @Suppress("DEPRECATION")
+        val picked = result.data?.getParcelableExtra<Uri>(
+            RingtoneManager.EXTRA_RINGTONE_PICKED_URI
         )
         if (picked != null) ringtoneUri = picked.toString()
     }
@@ -290,6 +339,7 @@ private fun AlarmEditorDialog(
         title = { Text("Set Alarm", color = WarmPaper) },
         text = {
             Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -353,18 +403,23 @@ private fun AlarmEditorDialog(
                 }
                 OutlinedButton(
                     onClick = {
-                        val intent = android.content.Intent(android.media.RingtoneManager.ACTION_RINGTONE_PICKER).apply {
-                            putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_TYPE, android.media.RingtoneManager.TYPE_ALARM)
-                            putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_TITLE, "Choose Alarm Sound")
-                            putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
+                        val intent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
+                            putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALARM)
+                            putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, "Choose Alarm Sound")
+                            putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
+                            putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false)
+                            if (!ringtoneUri.isNullOrBlank()) {
+                                putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, Uri.parse(ringtoneUri))
+                            }
                         }
                         ringtonePicker.launch(intent)
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = if (ringtoneUri != null) "Custom Ringtone Selected" else "Choose Custom Ringtone",
-                        color = AmberGlow
+                        text = "♪ $ringtoneTitle",
+                        color = AmberGlow,
+                        maxLines = 1
                     )
                 }
             }

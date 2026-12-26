@@ -8,8 +8,10 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
-import android.media.RingtoneManager
 import android.media.MediaPlayer
+import android.media.Ringtone
+import android.media.RingtoneManager
+import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import android.os.VibrationEffect
@@ -20,6 +22,7 @@ import com.alarmedd.app.MainActivity
 
 class AlarmRingingService : Service() {
     private var mediaPlayer: MediaPlayer? = null
+    private var fallbackRingtone: Ringtone? = null
     private var vibrator: Vibrator? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -45,43 +48,52 @@ class AlarmRingingService : Service() {
     private fun startAlarmPlayback(vibrate: Boolean, customUriString: String?) {
         stopAlarmPlayback()
         val candidates = listOfNotNull(
-            customUriString?.takeIf { it.isNotBlank() }?.let { runCatching { android.net.Uri.parse(it) }.getOrNull() },
+            customUriString?.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() },
             RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM),
             RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE),
             RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
         )
 
+        val alarmAttrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ALARM)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+
         var started = false
         for (uri in candidates) {
             try {
-                mediaPlayer = MediaPlayer().apply {
-                    setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_ALARM)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                            .build()
-                    )
+                val player = MediaPlayer().apply {
+                    setAudioAttributes(alarmAttrs)
                     setDataSource(this@AlarmRingingService, uri)
                     isLooping = true
                     setVolume(1.0f, 1.0f)
                     prepare()
                     start()
                 }
+                mediaPlayer = player
                 started = true
                 break
             } catch (_: Exception) {
-                runCatching { mediaPlayer?.release() }
-                mediaPlayer = null
+                // Try next URI
             }
         }
 
         if (!started) {
-            // Final fallback via RingtoneManager
-            runCatching {
-                val uri = candidates.firstOrNull()
-                if (uri != null) {
-                    val ringtone = RingtoneManager.getRingtone(this, uri)
-                    ringtone?.play()
+            for (uri in candidates) {
+                try {
+                    val rt = RingtoneManager.getRingtone(this, uri)
+                    if (rt != null) {
+                        rt.audioAttributes = alarmAttrs
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                            rt.isLooping = true
+                        }
+                        rt.play()
+                        fallbackRingtone = rt
+                        started = true
+                        break
+                    }
+                } catch (_: Exception) {
+                    // Try next URI
                 }
             }
         }
@@ -105,6 +117,10 @@ class AlarmRingingService : Service() {
             mediaPlayer?.release()
         }
         mediaPlayer = null
+        runCatching {
+            fallbackRingtone?.stop()
+        }
+        fallbackRingtone = null
         runCatching { vibrator?.cancel() }
         vibrator = null
     }
@@ -118,6 +134,8 @@ class AlarmRingingService : Service() {
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
                 description = "Full-screen alert for ringing alarms"
+                setSound(null, null) // MediaPlayer handles audio cleanly
+                enableVibration(false)
                 setBypassDnd(true)
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
@@ -127,7 +145,7 @@ class AlarmRingingService : Service() {
 
     private fun buildNotification(label: String): Notification {
         val fullScreenIntent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
         val fullScreenPendingIntent = PendingIntent.getActivity(
             this,
@@ -138,11 +156,12 @@ class AlarmRingingService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
             .setContentTitle("Alarmedd • $label")
-            .setContentText("Open the laptop app and enter the 6-digit code.")
+            .setContentText("Enter the 6-digit code from your laptop to stop.")
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setOngoing(true)
             .setAutoCancel(false)
+            .setContentIntent(fullScreenPendingIntent)
             .setFullScreenIntent(fullScreenPendingIntent, true)
             .build()
     }
@@ -159,7 +178,7 @@ class AlarmRingingService : Service() {
         const val ACTION_STOP = "com.alarmedd.app.action.STOP_ALARM"
         const val EXTRA_VIBRATE = "extra_vibrate"
         const val EXTRA_RINGTONE_URI = "extra_ringtone_uri"
-        private const val CHANNEL_ID = "alarmedd_ringing"
+        private const val CHANNEL_ID = "alarmedd_ringing_v2"
         private const val NOTIFICATION_ID = 4201
     }
 }

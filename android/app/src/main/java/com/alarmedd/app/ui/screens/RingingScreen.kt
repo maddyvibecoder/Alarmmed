@@ -43,7 +43,6 @@ fun RingingScreen(
     val context = LocalContext.current
     var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
     var otpInput by remember { mutableStateOf("") }
-    var showOtpField by remember { mutableStateOf(true) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
     // Voice count fallback state (ONLY unlocked after 10-minute window fails or unpaired)
@@ -69,7 +68,7 @@ fun RingingScreen(
     val pulse = rememberInfiniteTransition(label = "pulse")
     val pulseScale by pulse.animateFloat(
         initialValue = 1f,
-        targetValue = 1.06f,
+        targetValue = 1.05f,
         animationSpec = infiniteRepeatable(
             animation = tween(900, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
@@ -106,7 +105,6 @@ fun RingingScreen(
                 if (highest > voiceCount && highest <= 50) {
                     voiceCount = highest
                 } else if (spoken.isNotBlank()) {
-                    // Forgiving increment on recognized utterance
                     voiceCount = (voiceCount + 1).coerceAtMost(50)
                 }
                 if (voiceCount >= 50) onDismissed()
@@ -137,13 +135,15 @@ fun RingingScreen(
                 style = MaterialTheme.typography.labelLarge,
                 color = Vermilion
             )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = "ID: ${active.alarmId.take(8).uppercase()}",
-                fontFamily = FontFamily.Monospace,
-                color = AmberGlow,
-                fontSize = 13.sp
-            )
+            if (pairing != null) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Paired Code: ${TotpEngine.formatCode(pairing.sharedSecretBase32)}",
+                    fontFamily = FontFamily.Monospace,
+                    color = MutedStone,
+                    fontSize = 12.sp
+                )
+            }
         }
 
         // Center pulsing time
@@ -151,7 +151,7 @@ fun RingingScreen(
             Box(
                 modifier = Modifier
                     .scale(pulseScale)
-                    .size(210.dp)
+                    .size(185.dp)
                     .clip(CircleShape)
                     .background(SurfaceCard)
                     .border(3.dp, Vermilion, CircleShape),
@@ -159,19 +159,19 @@ fun RingingScreen(
             ) {
                 Text(
                     text = timeText,
-                    fontSize = 58.sp,
+                    fontSize = 54.sp,
                     fontWeight = FontWeight.Black,
                     color = WarmPaper
                 )
             }
 
-            Spacer(Modifier.height(22.dp))
+            Spacer(Modifier.height(18.dp))
 
             Text(
                 text = if (showVoiceFallback)
                     "Count from 1 to 50 out loud."
                 else
-                    "Open the laptop app and enter the code.",
+                    "Enter the 6-digit code from your laptop.",
                 style = MaterialTheme.typography.titleLarge,
                 color = WarmPaper,
                 textAlign = TextAlign.Center
@@ -184,11 +184,11 @@ fun RingingScreen(
                 val secs = (remainingSeconds % 60).toString().padStart(2, '0')
                 Text(
                     text = if (pairing == null)
-                        "No laptop paired yet — fallback unlocked."
+                        "No laptop paired — fallback unlocked."
                     else if (windowExpired)
-                        "10-minute OTP window expired."
+                        "10-minute OTP window expired — fallback unlocked."
                     else
-                        "OTP window expires in $mins:$secs",
+                        "Fallback unlocks in $mins:$secs",
                     fontFamily = FontFamily.Monospace,
                     color = if (windowExpired) AmberGlow else MutedStone,
                     fontSize = 13.sp
@@ -196,7 +196,7 @@ fun RingingScreen(
             }
         }
 
-        // Bottom controls
+        // Bottom controls — OTP box ALWAYS visible immediately with numeric-only keyboard
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -222,7 +222,6 @@ fun RingingScreen(
                 ) {
                     Text(if (isListening) "Listening..." else "Tap & Count Aloud", fontWeight = FontWeight.Bold)
                 }
-                // Text-based reset if microphone isn't working
                 OutlinedTextField(
                     value = fallbackTextInput,
                     onValueChange = { fallbackTextInput = it },
@@ -239,7 +238,7 @@ fun RingingScreen(
                         Text("Stop Alarm", fontWeight = FontWeight.Bold)
                     }
                 }
-            } else if (showOtpField) {
+            } else {
                 OutlinedTextField(
                     value = otpInput,
                     onValueChange = { v ->
@@ -252,13 +251,14 @@ fun RingingScreen(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     textStyle = LocalTextStyle.current.copy(
                         fontFamily = FontFamily.Monospace,
-                        fontSize = 26.sp,
-                        textAlign = TextAlign.Center
+                        fontSize = 28.sp,
+                        textAlign = TextAlign.Center,
+                        letterSpacing = 6.sp
                     ),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                errorMsg?.let { Text(it, color = Vermilion, fontSize = 13.sp) }
+                errorMsg?.let { Text(it, color = Vermilion, fontSize = 13.sp, textAlign = TextAlign.Center) }
                 Button(
                     onClick = {
                         val valid = pairing != null && TotpEngine.verifyOtp(
@@ -267,27 +267,20 @@ fun RingingScreen(
                         )
                         if (valid) {
                             onDismissed()
+                        } else if (pairing == null) {
+                            errorMsg = "No laptop paired yet. Use the fallback button below."
                         } else {
-                            errorMsg = "Wrong code. Check the laptop app and try again."
+                            errorMsg = "Wrong code. Check the laptop shows ${TotpEngine.formatCode(pairing.sharedSecretBase32)}."
                         }
                     },
-                    modifier = Modifier.fillMaxWidth().height(54.dp),
+                    modifier = Modifier.fillMaxWidth().height(56.dp),
+                    shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Vermilion, contentColor = InkBackground)
                 ) {
-                    Text("Verify & Stop Alarm", fontWeight = FontWeight.Bold)
-                }
-            } else {
-                Button(
-                    onClick = { showOtpField = true },
-                    modifier = Modifier.fillMaxWidth().height(56.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Vermilion, contentColor = InkBackground),
-                    shape = RoundedCornerShape(16.dp)
-                ) {
-                    Text("Enter code", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
+                    Text("Verify & Stop Alarm", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
                 }
             }
 
-            // Fallback ONLY shown after 10-min OTP window expires or laptop is unpaired
             if (windowExpired && !showVoiceFallback) {
                 OutlinedButton(
                     onClick = { showVoiceFallback = true },

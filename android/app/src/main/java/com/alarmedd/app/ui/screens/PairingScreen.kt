@@ -1,8 +1,11 @@
 package com.alarmedd.app.ui.screens
 
 import android.app.AlarmManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
@@ -12,14 +15,18 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.alarmedd.app.data.model.DevicePairing
@@ -35,12 +42,15 @@ fun PairingScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
-    var secretInput by remember {
-        mutableStateOf(existingPairing?.sharedSecretBase32 ?: TotpEngine.generateSecretBase32())
+    var pendingCode by remember(existingPairing) {
+        mutableStateOf(
+            existingPairing?.sharedSecretBase32?.let { TotpEngine.formatCode(it) }
+                ?: TotpEngine.generatePairingCode()
+        )
     }
-    var deviceName by remember {
-        mutableStateOf(existingPairing?.deviceName ?: "Windows Laptop")
-    }
+    var verifyOtpInput by remember { mutableStateOf("") }
+    var feedbackMsg by remember { mutableStateOf<String?>(null) }
+    var feedbackIsError by remember { mutableStateOf(false) }
 
     val exactAlarmOk = remember {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -52,6 +62,11 @@ fun PairingScreen(
     val batteryOk = remember {
         val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
         pm.isIgnoringBatteryOptimizations(context.packageName)
+    }
+
+    val alarmVolume = remember {
+        val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        audio.getStreamVolume(AudioManager.STREAM_ALARM)
     }
 
     Column(
@@ -71,58 +86,181 @@ fun PairingScreen(
             style = MaterialTheme.typography.headlineLarge,
             color = WarmPaper
         )
-        Text(
-            text = "Copy the shared secret below into the Windows Alarmedd companion. Both devices generate the exact same 6-digit OTP offline.",
-            style = MaterialTheme.typography.bodyLarge,
-            color = MutedStone
-        )
 
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
-                .background(SurfaceCard)
-                .border(1.dp, Hairline, RoundedCornerShape(18.dp))
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            OutlinedTextField(
-                value = deviceName,
-                onValueChange = { deviceName = it },
-                label = { Text("Laptop name") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            OutlinedTextField(
-                value = secretInput,
-                onValueChange = { secretInput = it.uppercase().filter { c -> c.isLetterOrDigit() } },
-                label = { Text("Shared Secret (Base32)") },
-                textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace, fontSize = 14.sp),
-                modifier = Modifier.fillMaxWidth()
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedButton(onClick = { secretInput = TotpEngine.generateSecretBase32() }) {
-                    Text("New Secret", color = WarmPaper)
-                }
-                Button(
+        if (existingPairing != null) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(SurfaceCard)
+                    .border(1.dp, MintOk, RoundedCornerShape(18.dp))
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "✓ VERIFIED & PAIRED",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MintOk
+                )
+                Text(
+                    text = "Pairing Code: ${TotpEngine.formatCode(existingPairing.sharedSecretBase32)}",
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = WarmPaper
+                )
+                Text(
+                    text = "Your phone confirmed your laptop's live 6-digit code. They are guaranteed in sync.",
+                    color = MutedStone,
+                    fontSize = 13.sp
+                )
+                OutlinedButton(
                     onClick = {
-                        onSavePairing(
-                            DevicePairing(
-                                deviceId = existingPairing?.deviceId ?: UUID.randomUUID().toString(),
-                                deviceName = deviceName.ifBlank { "Windows Laptop" },
-                                sharedSecretBase32 = secretInput,
-                                pairedAtEpochMs = System.currentTimeMillis()
-                            )
-                        )
+                        onClearPairing()
+                        pendingCode = TotpEngine.generatePairingCode()
+                        verifyOtpInput = ""
+                        feedbackMsg = null
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = Vermilion, contentColor = InkBackground)
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Save Pairing", fontWeight = FontWeight.Bold)
+                    Text("Unpair / Pair a Different Laptop", color = AmberGlow)
                 }
             }
-            if (existingPairing != null) {
-                TextButton(onClick = onClearPairing) {
-                    Text("Unpair device", color = MutedStone)
+        } else {
+            // STEP 1: Show short human-friendly 8-character pairing code
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(SurfaceCard)
+                    .border(1.dp, Hairline, RoundedCornerShape(18.dp))
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "STEP 1 — TYPE ON LAPTOP",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Vermilion
+                )
+                Text(
+                    text = "Open Alarmedd on your Windows laptop and enter this short code:",
+                    color = MutedStone,
+                    fontSize = 14.sp
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(InkBackground)
+                        .border(1.dp, AmberGlow.copy(alpha = 0.6f), RoundedCornerShape(14.dp))
+                        .padding(vertical = 18.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = pendingCode,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 32.sp,
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = 3.sp,
+                        color = WarmPaper
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cb.setPrimaryClip(ClipData.newPlainText("Alarmedd Code", pendingCode))
+                            feedbackMsg = "Copied $pendingCode!"
+                            feedbackIsError = false
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Copy Code", color = WarmPaper)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            pendingCode = TotpEngine.generatePairingCode()
+                            verifyOtpInput = ""
+                            feedbackMsg = null
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("New Code", color = MutedStone)
+                    }
+                }
+            }
+
+            // STEP 2: Mandatory handshake verification!
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(SurfaceCard)
+                    .border(1.dp, Hairline, RoundedCornerShape(18.dp))
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "STEP 2 — PROVE LAPTOP MATCHES",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Vermilion
+                )
+                Text(
+                    text = "Your laptop will immediately show a 6-digit OTP. Enter it below to lock in pairing:",
+                    color = MutedStone,
+                    fontSize = 14.sp
+                )
+                OutlinedTextField(
+                    value = verifyOtpInput,
+                    onValueChange = { v ->
+                        if (v.length <= 6 && v.all { it.isDigit() }) {
+                            verifyOtpInput = v
+                            feedbackMsg = null
+                        }
+                    },
+                    label = { Text("6-digit code from laptop") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    textStyle = LocalTextStyle.current.copy(
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 26.sp,
+                        textAlign = TextAlign.Center
+                    ),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Button(
+                    onClick = {
+                        val normalized = TotpEngine.normalizeCode(pendingCode)
+                        if (verifyOtpInput.length != 6) {
+                            feedbackMsg = "Enter all 6 digits shown on your laptop first."
+                            feedbackIsError = true
+                        } else if (TotpEngine.verifyOtp(normalized, verifyOtpInput)) {
+                            onSavePairing(
+                                DevicePairing(
+                                    deviceId = UUID.randomUUID().toString(),
+                                    deviceName = "Windows Laptop",
+                                    sharedSecretBase32 = normalized,
+                                    pairedAtEpochMs = System.currentTimeMillis()
+                                )
+                            )
+                            feedbackMsg = "Verified and paired!"
+                            feedbackIsError = false
+                        } else {
+                            feedbackMsg = "Code didn't match! Make sure the laptop shows '$pendingCode' and both clocks have the right time."
+                            feedbackIsError = true
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().height(54.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Vermilion, contentColor = InkBackground)
+                ) {
+                    Text("Verify & Pair Laptop", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                }
+                feedbackMsg?.let { msg ->
+                    Text(
+                        text = msg,
+                        color = if (feedbackIsError) Vermilion else MintOk,
+                        fontSize = 13.sp
+                    )
                 }
             }
         }
@@ -135,12 +273,20 @@ fun PairingScreen(
         )
 
         PermissionRow(
+            title = "Alarm Volume",
+            granted = alarmVolume > 0,
+            description = if (alarmVolume > 0) "Alarm volume is ON." else "Your Alarm volume is MUTED (0%)! Turn it up in Sound settings.",
+            onFix = {
+                runCatching { context.startActivity(Intent(Settings.ACTION_SOUND_SETTINGS)) }
+            }
+        )
+        PermissionRow(
             title = "Exact Alarms",
             granted = exactAlarmOk,
             description = "Required so alarms fire at the exact second.",
             onFix = {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    context.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM))
+                    runCatching { context.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)) }
                 }
             }
         )
@@ -171,7 +317,8 @@ private fun PermissionRow(
             .clip(RoundedCornerShape(14.dp))
             .background(SurfaceCard)
             .padding(14.dp),
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -183,7 +330,7 @@ private fun PermissionRow(
         }
         if (!granted) {
             TextButton(onClick = onFix) {
-                Text("Allow", color = Vermilion, fontWeight = FontWeight.Bold)
+                Text("Fix", color = Vermilion, fontWeight = FontWeight.Bold)
             }
         }
     }

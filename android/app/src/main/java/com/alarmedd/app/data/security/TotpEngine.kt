@@ -6,17 +6,29 @@ import javax.crypto.spec.SecretKeySpec
 import kotlin.experimental.and
 
 /**
- * Offline TOTP engine tied to a specific alarmId and a 10-minute (600s) window.
- * Matches the Windows companion's Web Crypto HMAC-SHA1 implementation byte-for-byte.
+ * Offline HMAC-SHA1 OTP engine using a short, human-friendly 8-character pairing code
+ * (e.g. "K7M4-P9W2") — NO Base32 errors, NO Alarm IDs, NO server required.
+ * Matches windows/app.js byte-for-byte.
  */
 object TotpEngine {
     const val WINDOW_SECONDS: Long = 600L // 10 minutes
-    private const val BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+    // Unambiguous alphabet: no 0/O, no 1/I
+    private const val CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
-    fun generateSecretBase32(byteLength: Int = 20): String {
-        val bytes = ByteArray(byteLength)
-        SecureRandom().nextBytes(bytes)
-        return base32Encode(bytes)
+    fun generatePairingCode(): String {
+        val rng = SecureRandom()
+        val chars = CharArray(8) { CODE_ALPHABET[rng.nextInt(CODE_ALPHABET.length)] }
+        return "${String(chars, 0, 4)}-${String(chars, 4, 4)}"
+    }
+
+    /** Strips dashes/spaces and uppercases so "k7m4 p9w2" == "K7M4-P9W2". */
+    fun normalizeCode(raw: String): String {
+        return raw.uppercase().filter { it in CODE_ALPHABET || it in 'A'..'Z' || it in '0'..'9' }
+    }
+
+    fun formatCode(raw: String): String {
+        val clean = normalizeCode(raw).take(8)
+        return if (clean.length > 4) "${clean.substring(0, 4)}-${clean.substring(4)}" else clean
     }
 
     fun currentWindowIndex(epochSeconds: Long = System.currentTimeMillis() / 1000L): Long {
@@ -29,10 +41,11 @@ object TotpEngine {
     }
 
     fun generateOtp(
-        sharedSecretBase32: String,
+        pairingCode: String,
         windowIndex: Long = currentWindowIndex()
     ): String {
-        val keyBytes = base32Decode(sharedSecretBase32)
+        val keyBytes = normalizeCode(pairingCode).toByteArray(Charsets.UTF_8)
+        if (keyBytes.isEmpty()) return "000000"
         val message = "ALARMEDD:$windowIndex".toByteArray(Charsets.UTF_8)
 
         val mac = Mac.getInstance("HmacSHA1")
@@ -49,19 +62,22 @@ object TotpEngine {
         return otp.toString().padStart(6, '0')
     }
 
+    /**
+     * Checks current, previous, and next 10-minute window so minor clock drift
+     * between phone and laptop never rejects a valid code at a window rollover.
+     */
     fun verifyOtp(
-        sharedSecretBase32: String,
+        pairingCode: String,
         userInput: String,
         epochSeconds: Long = System.currentTimeMillis() / 1000L
     ): Boolean {
+        val normKey = normalizeCode(pairingCode)
         val clean = userInput.trim()
-        if (clean.length != 6 || !clean.all { it.isDigit() }) return false
+        if (normKey.length < 4 || clean.length != 6 || !clean.all { it.isDigit() }) return false
         val window = currentWindowIndex(epochSeconds)
-        val expectedCurrent = generateOtp(sharedSecretBase32, window)
-        if (constantTimeEquals(clean, expectedCurrent)) return true
-        // Small grace for laptop/phone clock skew (previous 10-min bucket)
-        val expectedPrev = generateOtp(sharedSecretBase32, window - 1)
-        return constantTimeEquals(clean, expectedPrev)
+        return constantTimeEquals(clean, generateOtp(normKey, window)) ||
+            constantTimeEquals(clean, generateOtp(normKey, window - 1)) ||
+            constantTimeEquals(clean, generateOtp(normKey, window + 1))
     }
 
     private fun constantTimeEquals(a: String, b: String): Boolean {
@@ -71,43 +87,5 @@ object TotpEngine {
             diff = diff or (a[i].code xor b[i].code)
         }
         return diff == 0
-    }
-
-    fun base32Encode(data: ByteArray): String {
-        val out = StringBuilder()
-        var buffer = 0
-        var bitsLeft = 0
-        for (b in data) {
-            buffer = (buffer shl 8) or (b.toInt() and 0xFF)
-            bitsLeft += 8
-            while (bitsLeft >= 5) {
-                val index = (buffer shr (bitsLeft - 5)) and 0x1F
-                out.append(BASE32_ALPHABET[index])
-                bitsLeft -= 5
-            }
-        }
-        if (bitsLeft > 0) {
-            val index = (buffer shl (5 - bitsLeft)) and 0x1F
-            out.append(BASE32_ALPHABET[index])
-        }
-        return out.toString()
-    }
-
-    fun base32Decode(input: String): ByteArray {
-        val clean = input.uppercase().replace("=", "").replace(" ", "").replace("-", "")
-        val out = ArrayList<Byte>(clean.length * 5 / 8)
-        var buffer = 0
-        var bitsLeft = 0
-        for (c in clean) {
-            val value = BASE32_ALPHABET.indexOf(c)
-            if (value < 0) continue
-            buffer = (buffer shl 5) or value
-            bitsLeft += 5
-            if (bitsLeft >= 8) {
-                out.add(((buffer shr (bitsLeft - 8)) and 0xFF).toByte())
-                bitsLeft -= 8
-            }
-        }
-        return out.toByteArray()
     }
 }
