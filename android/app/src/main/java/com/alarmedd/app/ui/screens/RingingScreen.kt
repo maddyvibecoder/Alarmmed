@@ -260,7 +260,6 @@ fun RingingScreen(
                     onClick = {
                         val valid = pairing != null && TotpEngine.verifyOtp(
                             pairing.sharedSecretBase32,
-                            active.alarmId,
                             otpInput
                         )
                         if (valid) {

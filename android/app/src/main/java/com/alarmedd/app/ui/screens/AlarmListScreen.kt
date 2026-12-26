@@ -254,6 +254,7 @@ private fun AlarmRowCard(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AlarmEditorDialog(
     initial: Alarm,
@@ -261,44 +262,44 @@ private fun AlarmEditorDialog(
     onSave: (Alarm) -> Unit
 ) {
     var label by remember { mutableStateOf(initial.label) }
-    var hour by remember { mutableStateOf(initial.hour) }
-    var minute by remember { mutableStateOf(initial.minute) }
     var days by remember { mutableStateOf(initial.daysOfWeek) }
     var snoozeMinutes by remember { mutableStateOf(initial.snoozeMinutes) }
+
+    val timePickerState = rememberTimePickerState(
+        initialHour = initial.hour,
+        initialMinute = initial.minute,
+        is24Hour = false
+    )
 
     val dayLabels = listOf(1 to "M", 2 to "T", 3 to "W", 4 to "T", 5 to "F", 6 to "S", 7 to "S")
 
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = SurfaceElevated,
-        title = { Text("Alarm", color = WarmPaper) },
+        title = { Text("Set Alarm", color = WarmPaper) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                TimePicker(
+                    state = timePickerState,
+                    colors = TimePickerDefaults.colors(
+                        clockDialColor = SurfaceCard,
+                        selectorColor = Vermilion,
+                        timeSelectorSelectedContainerColor = Vermilion,
+                        timeSelectorSelectedContentColor = InkBackground,
+                        timeSelectorUnselectedContainerColor = SurfaceCard,
+                        timeSelectorUnselectedContentColor = WarmPaper
+                    )
+                )
                 OutlinedTextField(
                     value = label,
                     onValueChange = { label = it },
                     label = { Text("Label") },
-                    singleLine = true
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
                 )
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedTextField(
-                        value = hour.toString(),
-                        onValueChange = { v -> v.toIntOrNull()?.takeIf { it in 0..23 }?.let { hour = it } },
-                        label = { Text("Hour (0–23)") },
-                        modifier = Modifier.weight(1f),
-                        singleLine = true
-                    )
-                    OutlinedTextField(
-                        value = minute.toString(),
-                        onValueChange = { v -> v.toIntOrNull()?.takeIf { it in 0..59 }?.let { minute = it } },
-                        label = { Text("Min (0–59)") },
-                        modifier = Modifier.weight(1f),
-                        singleLine = true
-                    )
-                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
@@ -324,12 +325,6 @@ private fun AlarmEditorDialog(
                         }
                     }
                 }
-                OutlinedTextField(
-                    value = snoozeMinutes.toString(),
-                    onValueChange = { v -> v.toIntOrNull()?.takeIf { it in 1..30 }?.let { snoozeMinutes = it } },
-                    label = { Text("Snooze length (min)") },
-                    singleLine = true
-                )
             }
         },
         confirmButton = {
@@ -338,8 +333,8 @@ private fun AlarmEditorDialog(
                     onSave(
                         initial.copy(
                             label = label.ifBlank { "Alarm" },
-                            hour = hour,
-                            minute = minute,
+                            hour = timePickerState.hour,
+                            minute = timePickerState.minute,
                             daysOfWeek = days,
                             snoozeMinutes = snoozeMinutes
                         )

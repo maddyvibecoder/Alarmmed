@@ -30,11 +30,10 @@ object TotpEngine {
 
     fun generateOtp(
         sharedSecretBase32: String,
-        alarmId: String,
         windowIndex: Long = currentWindowIndex()
     ): String {
         val keyBytes = base32Decode(sharedSecretBase32)
-        val message = "${alarmId.trim()}:$windowIndex".toByteArray(Charsets.UTF_8)
+        val message = "ALARMEDD:$windowIndex".toByteArray(Charsets.UTF_8)
 
         val mac = Mac.getInstance("HmacSHA1")
         mac.init(SecretKeySpec(keyBytes, "HmacSHA1"))
@@ -52,17 +51,16 @@ object TotpEngine {
 
     fun verifyOtp(
         sharedSecretBase32: String,
-        alarmId: String,
         userInput: String,
         epochSeconds: Long = System.currentTimeMillis() / 1000L
     ): Boolean {
         val clean = userInput.trim()
         if (clean.length != 6 || !clean.all { it.isDigit() }) return false
         val window = currentWindowIndex(epochSeconds)
-        val expectedCurrent = generateOtp(sharedSecretBase32, alarmId, window)
+        val expectedCurrent = generateOtp(sharedSecretBase32, window)
         if (constantTimeEquals(clean, expectedCurrent)) return true
         // Small grace for laptop/phone clock skew (previous 10-min bucket)
-        val expectedPrev = generateOtp(sharedSecretBase32, alarmId, window - 1)
+        val expectedPrev = generateOtp(sharedSecretBase32, window - 1)
         return constantTimeEquals(clean, expectedPrev)
     }
 
