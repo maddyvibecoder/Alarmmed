@@ -27,6 +27,8 @@ class AlarmReceiver : BroadcastReceiver() {
             action = AlarmRingingService.ACTION_START
             putExtra(AlarmScheduler.EXTRA_ALARM_ID, activeState.alarmId)
             putExtra(AlarmScheduler.EXTRA_ALARM_LABEL, activeState.label)
+            putExtra(AlarmRingingService.EXTRA_VIBRATE, alarm?.vibrate ?: false)
+            putExtra(AlarmRingingService.EXTRA_RINGTONE_URI, alarm?.ringtoneUri)
         }
         ContextCompat.startForegroundService(context, serviceIntent)
     }

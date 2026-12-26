@@ -264,6 +264,17 @@ private fun AlarmEditorDialog(
     var label by remember { mutableStateOf(initial.label) }
     var days by remember { mutableStateOf(initial.daysOfWeek) }
     var snoozeMinutes by remember { mutableStateOf(initial.snoozeMinutes) }
+    var vibrate by remember { mutableStateOf(initial.vibrate) }
+    var ringtoneUri by remember { mutableStateOf(initial.ringtoneUri) }
+
+    val ringtonePicker = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val picked = result.data?.getParcelableExtra<android.net.Uri>(
+            android.media.RingtoneManager.EXTRA_RINGTONE_PICKED_URI
+        )
+        if (picked != null) ringtoneUri = picked.toString()
+    }
 
     val timePickerState = rememberTimePickerState(
         initialHour = initial.hour,
@@ -325,6 +336,37 @@ private fun AlarmEditorDialog(
                         }
                     }
                 }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Vibrate", color = WarmPaper, fontSize = 14.sp)
+                    Switch(
+                        checked = vibrate,
+                        onCheckedChange = { vibrate = it },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = InkBackground,
+                            checkedTrackColor = Vermilion
+                        )
+                    )
+                }
+                OutlinedButton(
+                    onClick = {
+                        val intent = android.content.Intent(android.media.RingtoneManager.ACTION_RINGTONE_PICKER).apply {
+                            putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_TYPE, android.media.RingtoneManager.TYPE_ALARM)
+                            putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_TITLE, "Choose Alarm Sound")
+                            putExtra(android.media.RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
+                        }
+                        ringtonePicker.launch(intent)
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = if (ringtoneUri != null) "Custom Ringtone Selected" else "Choose Custom Ringtone",
+                        color = AmberGlow
+                    )
+                }
             }
         },
         confirmButton = {
@@ -336,7 +378,9 @@ private fun AlarmEditorDialog(
                             hour = timePickerState.hour,
                             minute = timePickerState.minute,
                             daysOfWeek = days,
-                            snoozeMinutes = snoozeMinutes
+                            snoozeMinutes = snoozeMinutes,
+                            vibrate = vibrate,
+                            ringtoneUri = ringtoneUri
                         )
                     )
                 },

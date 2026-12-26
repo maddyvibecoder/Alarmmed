@@ -10,7 +10,9 @@ data class Alarm(
     val daysOfWeek: Set<Int> = setOf(1, 2, 3, 4, 5), // 1 = Mon ... 7 = Sun
     val enabled: Boolean = true,
     val snoozeMinutes: Int = 5,
-    val maxSnoozes: Int = 2
+    val maxSnoozes: Int = 2,
+    val vibrate: Boolean = false,
+    val ringtoneUri: String? = null
 ) {
     fun formattedTime(): String {
         val h = if (hour % 12 == 0) 12 else hour % 12

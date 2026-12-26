@@ -32,43 +32,71 @@ class AlarmRingingService : Service() {
             }
             ACTION_START -> {
                 val label = intent.getStringExtra(AlarmScheduler.EXTRA_ALARM_LABEL) ?: "Alarm"
+                val vibrate = intent.getBooleanExtra(EXTRA_VIBRATE, false)
+                val ringtoneUri = intent.getStringExtra(EXTRA_RINGTONE_URI)
                 ensureNotificationChannel()
                 startForeground(NOTIFICATION_ID, buildNotification(label))
-                startAlarmPlayback()
+                startAlarmPlayback(vibrate = vibrate, customUriString = ringtoneUri)
             }
         }
         return START_STICKY
     }
 
-    private fun startAlarmPlayback() {
+    private fun startAlarmPlayback(vibrate: Boolean, customUriString: String?) {
         stopAlarmPlayback()
-        val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+        val candidates = listOfNotNull(
+            customUriString?.takeIf { it.isNotBlank() }?.let { runCatching { android.net.Uri.parse(it) }.getOrNull() },
+            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM),
+            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE),
+            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+        )
 
-        runCatching {
-            mediaPlayer = MediaPlayer().apply {
-                setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_ALARM)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build()
-                )
-                setDataSource(this@AlarmRingingService, alarmUri)
-                isLooping = true
-                prepare()
-                start()
+        var started = false
+        for (uri in candidates) {
+            try {
+                mediaPlayer = MediaPlayer().apply {
+                    setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ALARM)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    )
+                    setDataSource(this@AlarmRingingService, uri)
+                    isLooping = true
+                    setVolume(1.0f, 1.0f)
+                    prepare()
+                    start()
+                }
+                started = true
+                break
+            } catch (_: Exception) {
+                runCatching { mediaPlayer?.release() }
+                mediaPlayer = null
             }
         }
 
-        vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val vm = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
-            vm.defaultVibrator
-        } else {
-            @Suppress("DEPRECATION")
-            getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+        if (!started) {
+            // Final fallback via RingtoneManager
+            runCatching {
+                val uri = candidates.firstOrNull()
+                if (uri != null) {
+                    val ringtone = RingtoneManager.getRingtone(this, uri)
+                    ringtone?.play()
+                }
+            }
         }
-        val pattern = longArrayOf(0, 700, 400)
-        vibrator?.vibrate(VibrationEffect.createWaveform(pattern, 0))
+
+        if (vibrate) {
+            vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val vm = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
+                vm.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+            }
+            val pattern = longArrayOf(0, 700, 400)
+            vibrator?.vibrate(VibrationEffect.createWaveform(pattern, 0))
+        }
     }
 
     private fun stopAlarmPlayback() {
@@ -129,6 +157,8 @@ class AlarmRingingService : Service() {
     companion object {
         const val ACTION_START = "com.alarmedd.app.action.START_ALARM"
         const val ACTION_STOP = "com.alarmedd.app.action.STOP_ALARM"
+        const val EXTRA_VIBRATE = "extra_vibrate"
+        const val EXTRA_RINGTONE_URI = "extra_ringtone_uri"
         private const val CHANNEL_ID = "alarmedd_ringing"
         private const val NOTIFICATION_ID = 4201
     }

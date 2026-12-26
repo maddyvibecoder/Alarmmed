@@ -21,6 +21,19 @@ import com.alarmedd.app.ui.theme.AlarmeddTheme
 import com.alarmedd.app.ui.theme.InkBackground
 
 class MainActivity : ComponentActivity() {
+    private var refreshTrigger = mutableStateOf(0)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        refreshTrigger.value++
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshTrigger.value++
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -33,10 +46,17 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = InkBackground
                 ) {
+                    val trigger by refreshTrigger
                     var alarms by remember { mutableStateOf(repo.getAlarms()) }
                     var activeAlarm by remember { mutableStateOf(repo.getActiveAlarm()) }
                     var pairing by remember { mutableStateOf(pairingStore.getPairing()) }
                     var showPairing by remember { mutableStateOf(false) }
+
+                    LaunchedEffect(trigger) {
+                        activeAlarm = repo.getActiveAlarm()
+                        pairing = pairingStore.getPairing()
+                        alarms = repo.getAlarms()
+                    }
 
                     fun stopAlarmService() {
                         val stopIntent = Intent(this@MainActivity, AlarmRingingService::class.java).apply {
