@@ -24,8 +24,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Laptop
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -33,17 +35,25 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.alarmedd.app.alarm.AlarmScheduler
 import com.alarmedd.app.data.model.Alarm
 import com.alarmedd.app.data.model.DevicePairing
 import com.alarmedd.app.ui.theme.*
+import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun AlarmListScreen(
     alarms: List<Alarm>,
     pairing: DevicePairing?,
+    isDarkMode: Boolean,
+    onToggleTheme: () -> Unit,
     onAddOrUpdate: (Alarm) -> Unit,
     onDelete: (String) -> Unit,
     onOpenPairing: () -> Unit,
@@ -51,9 +61,50 @@ fun AlarmListScreen(
 ) {
     val context = LocalContext.current
     var editingAlarm by remember { mutableStateOf<Alarm?>(null) }
+    var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            nowMs = System.currentTimeMillis()
+            delay(1000L)
+        }
+    }
+
     val alarmVolume = remember(alarms) {
         val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         am.getStreamVolume(AudioManager.STREAM_ALARM)
+    }
+
+    // #1: Next alarm countdown
+    val nextAlarmCountdown = remember(alarms, nowMs / 30_000L) {
+        val enabled = alarms.filter { it.enabled }
+        if (enabled.isEmpty()) null
+        else {
+            val nextTrigger = enabled.minOf { AlarmScheduler.computeNextTriggerMs(it, nowMs) }
+            val diffMin = ((nextTrigger - nowMs) / 60_000L).coerceAtLeast(0L)
+            val h = diffMin / 60L
+            val m = diffMin % 60L
+            when {
+                h > 0 && m > 0 -> "Next alarm in ${h}h ${m}m"
+                h > 0 -> "Next alarm in ${h}h"
+                m > 0 -> "Next alarm in ${m}m"
+                else -> "Next alarm in less than 1m"
+            }
+        }
+    }
+
+    // #4: Live clock strings
+    val liveTime = remember(nowMs / 1000L) {
+        SimpleDateFormat("h:mm", Locale.getDefault()).format(Date(nowMs))
+    }
+    val liveSeconds = remember(nowMs / 1000L) {
+        SimpleDateFormat(":ss", Locale.getDefault()).format(Date(nowMs))
+    }
+    val livePeriod = remember(nowMs / 60_000L) {
+        SimpleDateFormat("a", Locale.getDefault()).format(Date(nowMs))
+    }
+    val liveDate = remember(nowMs / 60_000L) {
+        SimpleDateFormat("EEEE, MMM d", Locale.getDefault()).format(Date(nowMs))
     }
 
     Scaffold(
@@ -62,7 +113,7 @@ fun AlarmListScreen(
             FloatingActionButton(
                 onClick = { editingAlarm = Alarm() },
                 containerColor = Vermilion,
-                contentColor = InkBackground,
+                contentColor = OnAccent,
                 shape = CircleShape
             ) {
                 Icon(Icons.Default.Add, contentDescription = "Add alarm")
@@ -75,9 +126,9 @@ fun AlarmListScreen(
                 .padding(padding)
                 .padding(horizontal = 20.dp)
         ) {
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(16.dp))
 
-            // Header
+            // Header with theme toggle (#8) and pair pill
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -96,33 +147,121 @@ fun AlarmListScreen(
                     )
                 }
 
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(SurfaceCard)
-                        .border(1.dp, if (pairing != null) MintOk else AmberGlow, RoundedCornerShape(14.dp))
-                        .clickable { onOpenPairing() }
-                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    // #8: Light / Dark theme toggle
+                    IconButton(
+                        onClick = onToggleTheme,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(SurfaceCard)
+                            .border(1.dp, Hairline, RoundedCornerShape(12.dp))
+                    ) {
                         Icon(
-                            imageVector = Icons.Default.Laptop,
-                            contentDescription = "Pair laptop",
-                            tint = if (pairing != null) MintOk else AmberGlow,
+                            imageVector = if (isDarkMode) Icons.Default.LightMode else Icons.Default.DarkMode,
+                            contentDescription = "Toggle theme",
+                            tint = AmberGlow,
                             modifier = Modifier.size(18.dp)
                         )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = if (pairing != null) "PAIRED" else "PAIR",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = WarmPaper
-                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(SurfaceCard)
+                            .border(1.dp, if (pairing != null) MintOk else AmberGlow, RoundedCornerShape(14.dp))
+                            .clickable { onOpenPairing() }
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.Laptop,
+                                contentDescription = "Pair laptop",
+                                tint = if (pairing != null) MintOk else AmberGlow,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = if (pairing != null) "PAIRED" else "PAIR",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = WarmPaper
+                            )
+                        }
                     }
                 }
             }
 
+            Spacer(Modifier.height(14.dp))
+
+            // #4: Live Clock Card + #1: Next alarm countdown pill
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(SurfaceCard)
+                    .border(1.dp, Hairline, RoundedCornerShape(18.dp))
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        Text(
+                            text = liveTime,
+                            fontSize = 32.sp,
+                            fontWeight = FontWeight.Black,
+                            color = WarmPaper,
+                            letterSpacing = (-1).sp
+                        )
+                        Text(
+                            text = liveSeconds,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MutedStone,
+                            modifier = Modifier.padding(bottom = 4.dp, start = 2.dp)
+                        )
+                        Text(
+                            text = " $livePeriod",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Vermilion,
+                            modifier = Modifier.padding(bottom = 5.dp)
+                        )
+                    }
+                    Text(
+                        text = liveDate,
+                        fontSize = 13.sp,
+                        color = MutedStone
+                    )
+                }
+
+                // #1: Next alarm pill
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (nextAlarmCountdown != null) Vermilion.copy(alpha = 0.14f) else SurfaceElevated)
+                        .border(
+                            1.dp,
+                            if (nextAlarmCountdown != null) Vermilion.copy(alpha = 0.45f) else Hairline,
+                            RoundedCornerShape(12.dp)
+                        )
+                        .padding(horizontal = 10.dp, vertical = 7.dp)
+                ) {
+                    Text(
+                        text = nextAlarmCountdown ?: "No active alarms",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (nextAlarmCountdown != null) Vermilion else MutedStone
+                    )
+                }
+            }
+
             if (alarmVolume == 0) {
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(10.dp))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -144,7 +283,7 @@ fun AlarmListScreen(
                 }
             }
 
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(16.dp))
 
             if (alarms.isEmpty()) {
                 Box(
@@ -249,7 +388,7 @@ private fun AlarmRowCard(
                 checked = alarm.enabled,
                 onCheckedChange = onToggle,
                 colors = SwitchDefaults.colors(
-                    checkedThumbColor = InkBackground,
+                    checkedThumbColor = OnAccent,
                     checkedTrackColor = Vermilion
                 )
             )
@@ -307,7 +446,7 @@ private fun AlarmEditorDialog(
 
     val ringtoneTitle = remember(ringtoneUri) {
         if (ringtoneUri.isNullOrBlank()) {
-            "Default Alarm Sound"
+            "Using Default Sound (Tap to override)"
         } else {
             runCatching {
                 RingtoneManager.getRingtone(context, Uri.parse(ringtoneUri))?.getTitle(context)
@@ -349,7 +488,7 @@ private fun AlarmEditorDialog(
                         clockDialColor = SurfaceCard,
                         selectorColor = Vermilion,
                         timeSelectorSelectedContainerColor = Vermilion,
-                        timeSelectorSelectedContentColor = InkBackground,
+                        timeSelectorSelectedContentColor = OnAccent,
                         timeSelectorUnselectedContainerColor = SurfaceCard,
                         timeSelectorUnselectedContentColor = WarmPaper
                     )
@@ -379,7 +518,7 @@ private fun AlarmEditorDialog(
                         ) {
                             Text(
                                 text = text,
-                                color = if (selected) InkBackground else MutedStone,
+                                color = if (selected) OnAccent else MutedStone,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 13.sp
                             )
@@ -396,7 +535,7 @@ private fun AlarmEditorDialog(
                         checked = vibrate,
                         onCheckedChange = { vibrate = it },
                         colors = SwitchDefaults.colors(
-                            checkedThumbColor = InkBackground,
+                            checkedThumbColor = OnAccent,
                             checkedTrackColor = Vermilion
                         )
                     )
@@ -439,7 +578,7 @@ private fun AlarmEditorDialog(
                         )
                     )
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = Vermilion, contentColor = InkBackground)
+                colors = ButtonDefaults.buttonColors(containerColor = Vermilion, contentColor = OnAccent)
             ) {
                 Text("Save", fontWeight = FontWeight.Bold)
             }

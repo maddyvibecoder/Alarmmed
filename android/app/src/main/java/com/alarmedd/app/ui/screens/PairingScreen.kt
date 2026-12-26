@@ -6,10 +6,13 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
+import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -37,11 +40,33 @@ import java.util.UUID
 @Composable
 fun PairingScreen(
     existingPairing: DevicePairing?,
+    defaultRingtoneUri: String?,
+    onSetDefaultRingtone: (String?) -> Unit,
     onSavePairing: (DevicePairing) -> Unit,
     onClearPairing: () -> Unit,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    var currentDefaultUri by remember(defaultRingtoneUri) { mutableStateOf(defaultRingtoneUri) }
+    val defaultRingtoneTitle = remember(currentDefaultUri) {
+        if (currentDefaultUri.isNullOrBlank()) {
+            "System Default Alarm"
+        } else {
+            runCatching {
+                RingtoneManager.getRingtone(context, Uri.parse(currentDefaultUri))?.getTitle(context)
+            }.getOrNull() ?: "Custom Default Sound"
+        }
+    }
+    val defaultRingtonePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        @Suppress("DEPRECATION")
+        val picked = result.data?.getParcelableExtra<Uri>(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
+        if (picked != null) {
+            currentDefaultUri = picked.toString()
+            onSetDefaultRingtone(currentDefaultUri)
+        }
+    }
     var pendingCode by remember(existingPairing) {
         mutableStateOf(
             existingPairing?.sharedSecretBase32?.let { TotpEngine.formatCode(it) }
@@ -216,9 +241,27 @@ fun PairingScreen(
                         if (v.length <= 6 && v.all { it.isDigit() }) {
                             verifyOtpInput = v
                             feedbackMsg = null
+                            if (v.length == 6) {
+                                val normalized = TotpEngine.normalizeCode(pendingCode)
+                                if (TotpEngine.verifyOtp(normalized, v)) {
+                                    onSavePairing(
+                                        DevicePairing(
+                                            deviceId = UUID.randomUUID().toString(),
+                                            deviceName = "Windows Laptop",
+                                            sharedSecretBase32 = normalized,
+                                            pairedAtEpochMs = System.currentTimeMillis()
+                                        )
+                                    )
+                                    feedbackMsg = "Verified and paired!"
+                                    feedbackIsError = false
+                                } else {
+                                    feedbackMsg = "Code didn't match! Make sure the laptop shows '$pendingCode' and both clocks have the right time."
+                                    feedbackIsError = true
+                                }
+                            }
                         }
                     },
-                    label = { Text("6-digit code from laptop") },
+                    label = { Text("6-digit code from laptop (auto-checks)") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     textStyle = LocalTextStyle.current.copy(
                         fontFamily = FontFamily.Monospace,
@@ -251,7 +294,7 @@ fun PairingScreen(
                         }
                     },
                     modifier = Modifier.fillMaxWidth().height(54.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Vermilion, contentColor = InkBackground)
+                    colors = ButtonDefaults.buttonColors(containerColor = Vermilion, contentColor = OnAccent)
                 ) {
                     Text("Verify & Pair Laptop", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                 }
@@ -261,6 +304,64 @@ fun PairingScreen(
                         color = if (feedbackIsError) Vermilion else MintOk,
                         fontSize = 13.sp
                     )
+                }
+            }
+        }
+
+        // Global Default Ringtone (used by ALL alarms unless overridden)
+        Text(
+            text = "Default Sound",
+            style = MaterialTheme.typography.titleLarge,
+            color = WarmPaper
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(SurfaceCard)
+                .padding(14.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "♪ $defaultRingtoneTitle",
+                    color = WarmPaper,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
+                )
+                Text(
+                    text = "Applied to every alarm automatically.",
+                    color = MutedStone,
+                    fontSize = 13.sp
+                )
+            }
+            Row {
+                if (!currentDefaultUri.isNullOrBlank()) {
+                    TextButton(
+                        onClick = {
+                            currentDefaultUri = null
+                            onSetDefaultRingtone(null)
+                        }
+                    ) {
+                        Text("Reset", color = MutedStone, fontSize = 13.sp)
+                    }
+                }
+                TextButton(
+                    onClick = {
+                        val intent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
+                            putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALARM)
+                            putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, "Default Sound for All Alarms")
+                            putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
+                            putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false)
+                            if (!currentDefaultUri.isNullOrBlank()) {
+                                putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, Uri.parse(currentDefaultUri))
+                            }
+                        }
+                        defaultRingtonePicker.launch(intent)
+                    }
+                ) {
+                    Text("Change", color = Vermilion, fontWeight = FontWeight.Bold)
                 }
             }
         }

@@ -18,7 +18,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -30,6 +32,7 @@ import com.alarmedd.app.data.model.DevicePairing
 import com.alarmedd.app.data.security.TotpEngine
 import com.alarmedd.app.ui.theme.*
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -41,9 +44,45 @@ fun RingingScreen(
     onSnooze: () -> Unit
 ) {
     val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
     var nowMs by remember { mutableStateOf(System.currentTimeMillis()) }
     var otpInput by remember { mutableStateOf("") }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    var verified by remember { mutableStateOf(false) }
+
+    // Shake offset for wrong 6-digit code
+    val shakeOffset = remember { Animatable(0f) }
+
+    // #7: Auto-verify helper (called immediately when the 6th digit is entered)
+    fun verifyCodeNow(code: String) {
+        if (verified) return
+        val valid = pairing != null && TotpEngine.verifyOtp(
+            pairing.sharedSecretBase32,
+            code
+        )
+        if (valid) {
+            verified = true
+            errorMsg = null
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            scope.launch {
+                delay(220L)
+                onDismissed()
+            }
+        } else if (pairing == null) {
+            errorMsg = "No laptop paired yet. Use the fallback button below."
+        } else {
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            errorMsg = "Wrong code — try again."
+            scope.launch {
+                listOf(-14f, 14f, -10f, 10f, -4f, 4f, 0f).forEach { target ->
+                    shakeOffset.animateTo(target, animationSpec = tween(40))
+                }
+                delay(220L)
+                otpInput = "" // Auto-clear so user can retype immediately!
+            }
+        }
+    }
 
     // Voice count fallback state (ONLY unlocked after 10-minute window fails or unpaired)
     var showVoiceFallback by remember { mutableStateOf(false) }
@@ -218,7 +257,7 @@ fun RingingScreen(
                 Button(
                     onClick = { startVoiceListening() },
                     modifier = Modifier.fillMaxWidth().height(54.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Vermilion, contentColor = InkBackground)
+                    colors = ButtonDefaults.buttonColors(containerColor = Vermilion, contentColor = OnAccent)
                 ) {
                     Text(if (isListening) "Listening..." else "Tap & Count Aloud", fontWeight = FontWeight.Bold)
                 }
@@ -233,7 +272,7 @@ fun RingingScreen(
                     Button(
                         onClick = onDismissed,
                         modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(containerColor = MintOk, contentColor = InkBackground)
+                        colors = ButtonDefaults.buttonColors(containerColor = MintOk, contentColor = OnAccent)
                     ) {
                         Text("Stop Alarm", fontWeight = FontWeight.Bold)
                     }
@@ -242,42 +281,54 @@ fun RingingScreen(
                 OutlinedTextField(
                     value = otpInput,
                     onValueChange = { v ->
-                        if (v.length <= 6 && v.all { it.isDigit() }) {
+                        if (!verified && v.length <= 6 && v.all { it.isDigit() }) {
                             otpInput = v
                             errorMsg = null
+                            if (v.length == 6) {
+                                // #7: Auto-verify instantly on 6th digit!
+                                verifyCodeNow(v)
+                            }
                         }
                     },
-                    label = { Text("6-digit laptop OTP") },
+                    label = {
+                        Text(
+                            if (verified) "✓ Verified! Stopping..." else "6-digit laptop OTP (auto-checks)"
+                        )
+                    },
+                    isError = errorMsg != null,
+                    enabled = !verified,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     textStyle = LocalTextStyle.current.copy(
                         fontFamily = FontFamily.Monospace,
                         fontSize = 28.sp,
                         textAlign = TextAlign.Center,
-                        letterSpacing = 6.sp
+                        letterSpacing = 8.sp
                     ),
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .offset(x = shakeOffset.value.dp)
                 )
                 errorMsg?.let { Text(it, color = Vermilion, fontSize = 13.sp, textAlign = TextAlign.Center) }
                 Button(
-                    onClick = {
-                        val valid = pairing != null && TotpEngine.verifyOtp(
-                            pairing.sharedSecretBase32,
-                            otpInput
-                        )
-                        if (valid) {
-                            onDismissed()
-                        } else if (pairing == null) {
-                            errorMsg = "No laptop paired yet. Use the fallback button below."
-                        } else {
-                            errorMsg = "Wrong code. Check the laptop shows ${TotpEngine.formatCode(pairing.sharedSecretBase32)}."
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth().height(56.dp),
+                    onClick = { verifyCodeNow(otpInput) },
+                    enabled = !verified && otpInput.length == 6,
+                    modifier = Modifier.fillMaxWidth().height(54.dp),
                     shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Vermilion, contentColor = InkBackground)
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (verified) MintOk else Vermilion,
+                        contentColor = OnAccent
+                    )
                 ) {
-                    Text("Verify & Stop Alarm", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+                    Text(
+                        text = when {
+                            verified -> "✓ Alarm Stopped"
+                            otpInput.length == 6 -> "Checking..."
+                            else -> "Enter ${6 - otpInput.length} more digit${if (6 - otpInput.length == 1) "" else "s"}"
+                        },
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
                 }
             }
 

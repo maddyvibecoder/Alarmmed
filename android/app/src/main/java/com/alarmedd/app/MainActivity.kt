@@ -2,6 +2,7 @@ package com.alarmedd.app
 
 import android.content.Intent
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.fillMaxSize
@@ -35,6 +36,18 @@ class MainActivity : ComponentActivity() {
         refreshTrigger.value++
     }
 
+    private fun formatDurationUntil(targetMs: Long): String {
+        val diffMin = ((targetMs - System.currentTimeMillis()) / 60_000L).coerceAtLeast(0L)
+        val hours = diffMin / 60L
+        val mins = diffMin % 60L
+        return when {
+            hours > 0 && mins > 0 -> "${hours}h ${mins}m"
+            hours > 0 -> "${hours}h"
+            mins > 0 -> "${mins}m"
+            else -> "less than 1m"
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -42,7 +55,8 @@ class MainActivity : ComponentActivity() {
         val pairingStore = PairingStore(this)
 
         setContent {
-            AlarmeddTheme {
+            var isDarkMode by remember { mutableStateOf(repo.isDarkMode()) }
+            AlarmeddTheme(darkTheme = isDarkMode) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = InkBackground
@@ -73,7 +87,10 @@ class MainActivity : ComponentActivity() {
                             RingingScreen(
                                 active = activeAlarm!!,
                                 pairing = pairing,
-                                onDismissed = { stopAlarmService() },
+                                onDismissed = {
+                                    activeAlarm?.let { AlarmScheduler.cancelSnooze(this@MainActivity, it.alarmId) }
+                                    stopAlarmService()
+                                },
                                 onSnooze = {
                                     val state = activeAlarm!!
                                     if (state.snoozesUsed < state.maxSnoozes) {
@@ -81,7 +98,8 @@ class MainActivity : ComponentActivity() {
                                             this@MainActivity,
                                             state.alarmId,
                                             state.label,
-                                            state.snoozeMinutes
+                                            state.snoozeMinutes,
+                                            snoozesUsed = state.snoozesUsed + 1
                                         )
                                         stopAlarmService()
                                     }
@@ -91,6 +109,8 @@ class MainActivity : ComponentActivity() {
                         showPairing -> {
                             PairingScreen(
                                 existingPairing = pairing,
+                                defaultRingtoneUri = repo.getDefaultRingtoneUri(),
+                                onSetDefaultRingtone = { uri -> repo.setDefaultRingtoneUri(uri) },
                                 onSavePairing = { newPairing ->
                                     pairingStore.savePairing(newPairing)
                                     pairing = newPairing
@@ -106,13 +126,28 @@ class MainActivity : ComponentActivity() {
                             AlarmListScreen(
                                 alarms = alarms,
                                 pairing = pairing,
+                                isDarkMode = isDarkMode,
+                                onToggleTheme = {
+                                    isDarkMode = !isDarkMode
+                                    repo.setDarkMode(isDarkMode)
+                                },
                                 onAddOrUpdate = { alarm: Alarm ->
                                     alarms = repo.upsert(alarm)
                                     AlarmScheduler.schedule(this@MainActivity, alarm)
+                                    val msg = if (alarm.enabled) {
+                                        val triggerMs = AlarmScheduler.computeNextTriggerMs(alarm)
+                                        "Alarm set for ${formatDurationUntil(triggerMs)} from now"
+                                    } else {
+                                        "Alarm turned off"
+                                    }
+                                    Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
                                 },
                                 onDelete = { alarmId ->
                                     AlarmScheduler.cancel(this@MainActivity, alarmId)
                                     alarms = repo.delete(alarmId)
+                                    if (activeAlarm?.alarmId == alarmId) {
+                                        stopAlarmService()
+                                    }
                                 },
                                 onOpenPairing = { showPairing = true },
                                 onTestRing = { alarm ->
@@ -132,7 +167,10 @@ class MainActivity : ComponentActivity() {
                                         putExtra(AlarmScheduler.EXTRA_ALARM_ID, alarm.id)
                                         putExtra(AlarmScheduler.EXTRA_ALARM_LABEL, alarm.label)
                                         putExtra(AlarmRingingService.EXTRA_VIBRATE, alarm.vibrate)
-                                        putExtra(AlarmRingingService.EXTRA_RINGTONE_URI, alarm.ringtoneUri)
+                                        putExtra(
+                                            AlarmRingingService.EXTRA_RINGTONE_URI,
+                                            alarm.ringtoneUri ?: repo.getDefaultRingtoneUri()
+                                        )
                                     }
                                     ContextCompat.startForegroundService(this@MainActivity, serviceIntent)
                                 }

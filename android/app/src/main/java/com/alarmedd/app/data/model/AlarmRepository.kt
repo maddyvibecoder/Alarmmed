@@ -48,8 +48,26 @@ class AlarmRepository(context: Context) {
         return runCatching { gson.fromJson(raw, ActiveAlarmState::class.java) }.getOrNull()
     }
 
+    fun setDefaultRingtoneUri(uri: String?) {
+        if (uri.isNullOrBlank()) {
+            prefs.edit().remove(KEY_DEFAULT_RINGTONE).apply()
+        } else {
+            prefs.edit().putString(KEY_DEFAULT_RINGTONE, uri).apply()
+        }
+    }
+
+    fun getDefaultRingtoneUri(): String? = prefs.getString(KEY_DEFAULT_RINGTONE, null)
+
+    fun setDarkMode(dark: Boolean) {
+        prefs.edit().putBoolean(KEY_DARK_MODE, dark).apply()
+    }
+
+    fun isDarkMode(): Boolean = prefs.getBoolean(KEY_DARK_MODE, true)
+
     companion object {
         private const val KEY_ALARMS = "alarms_json"
         private const val KEY_ACTIVE = "active_alarm_json"
+        private const val KEY_DEFAULT_RINGTONE = "default_ringtone_uri"
+        private const val KEY_DARK_MODE = "dark_mode_enabled"
     }
 }

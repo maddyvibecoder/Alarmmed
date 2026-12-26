@@ -12,6 +12,7 @@ object AlarmScheduler {
     const val EXTRA_ALARM_ID = "extra_alarm_id"
     const val EXTRA_ALARM_LABEL = "extra_alarm_label"
     const val EXTRA_IS_SNOOZE = "extra_is_snooze"
+    const val EXTRA_SNOOZES_USED = "extra_snoozes_used"
 
     fun schedule(context: Context, alarm: Alarm) {
         if (!alarm.enabled) {
@@ -20,7 +21,7 @@ object AlarmScheduler {
         }
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val triggerAt = computeNextTriggerMs(alarm)
-        val pendingIntent = buildAlarmPendingIntent(context, alarm.id, alarm.label, isSnooze = false)
+        val pendingIntent = buildAlarmPendingIntent(context, alarm.id, alarm.label, isSnooze = false, snoozesUsed = 0)
 
         val showIntent = PendingIntent.getActivity(
             context,
@@ -33,10 +34,10 @@ object AlarmScheduler {
         alarmManager.setAlarmClock(info, pendingIntent)
     }
 
-    fun scheduleSnooze(context: Context, alarmId: String, label: String, minutes: Int) {
+    fun scheduleSnooze(context: Context, alarmId: String, label: String, minutes: Int, snoozesUsed: Int) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val triggerAt = System.currentTimeMillis() + minutes * 60_000L
-        val pendingIntent = buildAlarmPendingIntent(context, alarmId, label, isSnooze = true)
+        val pendingIntent = buildAlarmPendingIntent(context, alarmId, label, isSnooze = true, snoozesUsed = snoozesUsed)
         val showIntent = PendingIntent.getActivity(
             context,
             alarmId.hashCode(),
@@ -48,20 +49,28 @@ object AlarmScheduler {
 
     fun cancel(context: Context, alarmId: String) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        val pendingIntent = buildAlarmPendingIntent(context, alarmId, "", isSnooze = false)
-        alarmManager.cancel(pendingIntent)
+        // Cancel BOTH the scheduled alarm AND any pending snooze for this alarm
+        alarmManager.cancel(buildAlarmPendingIntent(context, alarmId, "", isSnooze = false))
+        alarmManager.cancel(buildAlarmPendingIntent(context, alarmId, "", isSnooze = true))
+    }
+
+    fun cancelSnooze(context: Context, alarmId: String) {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        alarmManager.cancel(buildAlarmPendingIntent(context, alarmId, "", isSnooze = true))
     }
 
     private fun buildAlarmPendingIntent(
         context: Context,
         alarmId: String,
         label: String,
-        isSnooze: Boolean
+        isSnooze: Boolean,
+        snoozesUsed: Int = 0
     ): PendingIntent {
         val intent = Intent(context, AlarmReceiver::class.java).apply {
             putExtra(EXTRA_ALARM_ID, alarmId)
             putExtra(EXTRA_ALARM_LABEL, label)
             putExtra(EXTRA_IS_SNOOZE, isSnooze)
+            putExtra(EXTRA_SNOOZES_USED, snoozesUsed)
         }
         val requestCode = alarmId.hashCode() + if (isSnooze) 1 else 0
         return PendingIntent.getBroadcast(
