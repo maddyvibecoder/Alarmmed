@@ -1,0 +1,12 @@
+{
+  "name": "alarmedd-windows",
+  "version": "1.0.0",
+  "description": "Alarmedd Windows OTP Companion (system tray + browser-ready)",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "^31.0.0"
+  }
+}

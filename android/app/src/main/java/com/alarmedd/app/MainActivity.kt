@@ -1,0 +1,115 @@
+package com.alarmedd.app
+
+import android.content.Intent
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import com.alarmedd.app.alarm.AlarmRingingService
+import com.alarmedd.app.alarm.AlarmScheduler
+import com.alarmedd.app.data.model.ActiveAlarmState
+import com.alarmedd.app.data.model.Alarm
+import com.alarmedd.app.data.model.AlarmRepository
+import com.alarmedd.app.data.security.PairingStore
+import com.alarmedd.app.ui.screens.AlarmListScreen
+import com.alarmedd.app.ui.screens.PairingScreen
+import com.alarmedd.app.ui.screens.RingingScreen
+import com.alarmedd.app.ui.theme.AlarmeddTheme
+import com.alarmedd.app.ui.theme.InkBackground
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        val repo = AlarmRepository(this)
+        val pairingStore = PairingStore(this)
+
+        setContent {
+            AlarmeddTheme {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = InkBackground
+                ) {
+                    var alarms by remember { mutableStateOf(repo.getAlarms()) }
+                    var activeAlarm by remember { mutableStateOf(repo.getActiveAlarm()) }
+                    var pairing by remember { mutableStateOf(pairingStore.getPairing()) }
+                    var showPairing by remember { mutableStateOf(false) }
+
+                    fun stopAlarmService() {
+                        val stopIntent = Intent(this@MainActivity, AlarmRingingService::class.java).apply {
+                            action = AlarmRingingService.ACTION_STOP
+                        }
+                        startService(stopIntent)
+                        repo.setActiveAlarm(null)
+                        activeAlarm = null
+                    }
+
+                    when {
+                        activeAlarm != null -> {
+                            RingingScreen(
+                                active = activeAlarm!!,
+                                pairing = pairing,
+                                onDismissed = { stopAlarmService() },
+                                onSnooze = {
+                                    val state = activeAlarm!!
+                                    if (state.snoozesUsed < state.maxSnoozes) {
+                                        AlarmScheduler.scheduleSnooze(
+                                            this@MainActivity,
+                                            state.alarmId,
+                                            state.label,
+                                            state.snoozeMinutes
+                                        )
+                                        stopAlarmService()
+                                    }
+                                }
+                            )
+                        }
+                        showPairing -> {
+                            PairingScreen(
+                                existingPairing = pairing,
+                                onSavePairing = { newPairing ->
+                                    pairingStore.savePairing(newPairing)
+                                    pairing = newPairing
+                                },
+                                onClearPairing = {
+                                    pairingStore.clearPairing()
+                                    pairing = null
+                                },
+                                onBack = { showPairing = false }
+                            )
+                        }
+                        else -> {
+                            AlarmListScreen(
+                                alarms = alarms,
+                                pairing = pairing,
+                                onAddOrUpdate = { alarm: Alarm ->
+                                    alarms = repo.upsert(alarm)
+                                    AlarmScheduler.schedule(this@MainActivity, alarm)
+                                },
+                                onDelete = { alarmId ->
+                                    AlarmScheduler.cancel(this@MainActivity, alarmId)
+                                    alarms = repo.delete(alarmId)
+                                },
+                                onOpenPairing = { showPairing = true },
+                                onTestRing = { alarm ->
+                                    val state = ActiveAlarmState(
+                                        alarmId = alarm.id,
+                                        label = alarm.label,
+                                        startedAtEpochMs = System.currentTimeMillis(),
+                                        snoozeMinutes = alarm.snoozeMinutes,
+                                        maxSnoozes = alarm.maxSnoozes
+                                    )
+                                    repo.setActiveAlarm(state)
+                                    activeAlarm = state
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

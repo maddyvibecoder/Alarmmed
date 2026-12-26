@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Alarmedd — Laptop OTP Companion</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="shell">
+    <header class="top-bar">
+      <div>
+        <div class="eyebrow">ALARMEDD • WINDOWS</div>
+        <h1>Laptop OTP</h1>
+      </div>
+      <div id="statusPill" class="pill pill-warn">UNPAIRED</div>
+    </header>
+
+    <nav class="tabs">
+      <button class="tab active" data-tab="otp">OTP Display</button>
+      <button class="tab" data-tab="pairing">Pairing</button>
+    </nav>
+
+    <main id="tab-otp" class="panel active">
+      <section class="field-group">
+        <label for="alarmIdInput">Active Alarm ID</label>
+        <div class="row">
+          <input id="alarmIdInput" type="text" placeholder="Paste full Alarm ID from phone" />
+          <button id="saveAlarmBtn" class="btn-secondary">Add</button>
+        </div>
+        <div id="savedAlarms" class="chip-row"></div>
+      </section>
+
+      <section class="otp-stage">
+        <div class="stage-meta">
+          <span id="activeAlarmLabel">No alarm selected</span>
+          <span id="windowCountdown" class="mono">--:--</span>
+        </div>
+
+        <div id="flapBoard" class="flap-board" aria-label="6-digit OTP">
+          <div class="flap">-</div>
+          <div class="flap">-</div>
+          <div class="flap">-</div>
+          <div class="flap-gap"></div>
+          <div class="flap">-</div>
+          <div class="flap">-</div>
+          <div class="flap">-</div>
+        </div>
+
+        <div class="progress-track">
+          <div id="progressBar" class="progress-fill"></div>
+        </div>
+
+        <button id="copyOtpBtn" class="btn-primary">Copy 6-Digit Code</button>
+        <p id="copyFeedback" class="hint">10-minute window • Works 100% offline</p>
+      </section>
+    </main>
+
+    <main id="tab-pairing" class="panel">
+      <section class="card">
+        <h2>Pair with Android</h2>
+        <p class="muted">
+          Paste the exact <strong>Base32 Shared Secret</strong> shown in your Android app’s Pairing screen. Stored locally on this laptop.
+        </p>
+        <div class="field-group">
+          <label for="secretInput">Shared Secret (Base32)</label>
+          <input id="secretInput" class="mono" type="text" placeholder="e.g. JBSWY3DPEHPK3PXP..." />
+        </div>
+        <div class="row">
+          <button id="saveSecretBtn" class="btn-primary">Save Pairing</button>
+          <button id="clearSecretBtn" class="btn-secondary">Unpair</button>
+        </div>
+        <p id="pairFeedback" class="hint"></p>
+      </section>
+    </main>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
